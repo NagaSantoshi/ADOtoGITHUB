@@ -1,0 +1,35 @@
+# Your main pipeline that includes Copilot analysis
+
+trigger:
+- main
+- develop
+
+variables:
+- group: github-copilot-org-config
+
+# Your regular pipeline stages
+stages:
+
+# Stage 2: Copilot Analysis (Reference the template)
+- template: copilot-analysis-stage.yml
+  parameters:
+    enableCodeReview: true
+    enableTestGeneration: true
+    enableSecurityAnalysis: true
+    enableDocumentationGen: true
+    sourceCodePath: '$(Build.SourcesDirectory)'
+    filePatterns: '*.py,requirements.txt'
+
+
+# # Stage 3: Deploy (only if build and analysis succeed)
+# - stage: Deploy
+#   displayName: 'Deploy Application'
+#   dependsOn: 
+#   - Build
+#   - CopilotAnalysis
+#   condition: succeeded()
+#   jobs:
+#   - job: DeployJob
+#     steps:
+#     - script: echo "Deploying application..."
+#       displayName: 'Deploy to Environment'
