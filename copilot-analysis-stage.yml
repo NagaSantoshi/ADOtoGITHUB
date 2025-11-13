@@ -1,0 +1,390 @@
+# Dedicated Copilot CLI Analysis Stage
+# Usage: Reference this stage in any pipeline to get Copilot insights
+
+parameters:
+- name: enableCodeReview
+  type: boolean
+  default: true
+- name: enableTestGeneration  
+  type: boolean
+  default: true
+- name: enableSecurityAnalysis
+  type: boolean
+  default: true
+- name: enableDocumentationGen
+  type: boolean
+  default: true
+- name: sourceCodePath
+  type: string
+  default: '$(Build.SourcesDirectory)'
+- name: filePatterns
+  type: string
+  default: '*.js,*.ts,*.py,*.java,*.cs,*.go'
+
+stages:
+- stage: CopilotAnalysis
+  displayName: '🤖 AI-Powered Code Analysis'
+  variables:
+  - group: github-copilot-org-config
+  
+  jobs:
+  - job: CopilotSetup
+    displayName: 'Setup Copilot CLI'
+    pool:
+      vmImage: 'ubuntu-latest'
+    
+    steps:
+    # Reference the base template for Copilot setup
+    - template: copilot-base-template.yml
+      parameters:
+        copilotFeatures:
+          commitMessages: true
+          codeReview: ${{ parameters.enableCodeReview }}
+          testGeneration: ${{ parameters.enableTestGeneration }}
+          documentation: ${{ parameters.enableDocumentationGen }}
+    
+    # Auto-detect project type
+    - task: PowerShell@2
+      displayName: 'Auto-Detect Project Technology'
+      inputs:
+        targetType: 'inline'
+        script: |
+          $sourceDir = "${{ parameters.sourceCodePath }}"
+          $languages = @()
+          
+          # Technology detection
+          if (Test-Path "$sourceDir/package.json") { $languages += "Node.js" }
+          if (Test-Path "$sourceDir/pom.xml") { $languages += "Java" }
+          if (Test-Path "$sourceDir/*.csproj") { $languages += "C#" }
+          if (Test-Path "$sourceDir/requirements.txt") { $languages += "Python" }
+          if (Test-Path "$sourceDir/go.mod") { $languages += "Go" }
+          if (Test-Path "$sourceDir/Cargo.toml") { $languages += "Rust" }
+          
+          $detectedTech = $languages -join ","
+          if ([string]::IsNullOrEmpty($detectedTech)) { $detectedTech = "Unknown" }
+          
+          Write-Host "Detected Technologies: $detectedTech"
+          Write-Host "##vso[task.setvariable variable=DetectedTechnology;isOutput=true]$detectedTech"
+          Write-Host "##vso[task.setvariable variable=SourcePath;isOutput=true]$sourceDir"
+      name: 'TechDetection'
+  
+  - job: CopilotAnalysis
+    displayName: 'Run Copilot Analysis'
+    dependsOn: CopilotSetup
+    variables:
+      DetectedTech: $[ dependencies.CopilotSetup.outputs['TechDetection.DetectedTechnology'] ]
+      SourceCodePath: $[ dependencies.CopilotSetup.outputs['TechDetection.SourcePath'] ]
+    
+    steps:
+    # Inherit Copilot setup from previous job
+    - template: copilot-base-template.yml
+    
+    # Code Review Analysis
+    - task: Bash@3
+      displayName: '📝 Copilot Code Review Analysis'
+      condition: eq('${{ parameters.enableCodeReview }}', 'true')
+      inputs:
+        targetType: 'inline'
+        script: |
+          echo "🔍 Starting Copilot Code Review for: $(DetectedTech)"
+          
+          # Create analysis directory
+          mkdir -p copilot-analysis/code-review
+          
+          # Get source files based on patterns
+          IFS=',' read -ra PATTERNS <<< "${{ parameters.filePatterns }}"
+          SOURCE_FILES=""
+          
+          for pattern in "${PATTERNS[@]}"; do
+            files=$(find ${{ parameters.sourceCodePath }} -name "$pattern" -not -path "*/node_modules/*" -not -path "*/bin/*" -not -path "*/obj/*" | head -10)
+            SOURCE_FILES="$SOURCE_FILES $files"
+          done
+          
+          # Analyze each file
+          for file in $SOURCE_FILES; do
+            if [[ -f "$file" && -s "$file" ]]; then
+              filename=$(basename "$file")
+              echo "📄 Analyzing: $filename"
+              
+              # Generate comprehensive code review
+              gh copilot suggest "Perform a comprehensive code review of this $(DetectedTech) file. Check for:
+              1. Security vulnerabilities and potential exploits
+              2. Performance issues and optimization opportunities  
+              3. Code quality and best practices violations
+              4. Potential bugs and edge cases
+              5. Maintainability and readability improvements
+              
+              Code to review:
+              $(cat "$file")" > "copilot-analysis/code-review/review-$filename.md"
+              
+              echo "✅ Review completed for: $filename"
+            fi
+          done
+          
+          # Generate overall project review
+          gh copilot suggest "Analyze this $(DetectedTech) project structure and provide overall recommendations for:
+          - Architecture improvements
+          - Security enhancements  
+          - Performance optimizations
+          - Code organization
+          - Best practices implementation
+          
+          Project structure:
+          $(find ${{ parameters.sourceCodePath }} -type f -name "*.json" -o -name "*.xml" -o -name "*.yml" -o -name "*.yaml" | head -5 | xargs cat 2>/dev/null || echo 'No config files found')" > "copilot-analysis/code-review/project-overview.md"
+          
+          echo "📋 Code review analysis completed"
+    
+    # Security Analysis
+    - task: Bash@3
+      displayName: '🔒 Copilot Security Analysis'
+      condition: eq('${{ parameters.enableSecurityAnalysis }}', 'true')
+      inputs:
+        targetType: 'inline'
+        script: |
+          echo "🛡️ Starting Security Analysis for: $(DetectedTech)"
+          
+          mkdir -p copilot-analysis/security
+          
+          # Technology-specific security analysis
+          case "$(DetectedTech)" in
+            *"Node.js"*)
+              if [[ -f "package.json" ]]; then
+                echo "🔍 Analyzing package.json dependencies"
+                gh copilot suggest "Analyze this package.json for security vulnerabilities, outdated dependencies, and security best practices:
+                $(cat package.json)" > "copilot-analysis/security/nodejs-dependencies.md"
+              fi
+              ;;
+            *"Python"*)
+              if [[ -f "requirements.txt" ]]; then
+                echo "🔍 Analyzing Python dependencies"
+                gh copilot suggest "Analyze this requirements.txt for security vulnerabilities and outdated packages:
+                $(cat requirements.txt)" > "copilot-analysis/security/python-dependencies.md"
+              fi
+              ;;
+            *"Java"*)
+              if [[ -f "pom.xml" ]]; then
+                echo "🔍 Analyzing Maven dependencies"
+                gh copilot suggest "Analyze this pom.xml for security vulnerabilities and dependency issues:
+                $(cat pom.xml)" > "copilot-analysis/security/java-dependencies.md"
+              fi
+              ;;
+          esac
+          
+          # General security analysis
+          find ${{ parameters.sourceCodePath }} -name "*.js" -o -name "*.py" -o -name "*.java" -o -name "*.cs" | head -5 | while read file; do
+            if [[ -f "$file" ]]; then
+              filename=$(basename "$file")
+              echo "🔐 Security scan: $filename"
+              
+              gh copilot suggest "Perform a security analysis of this code. Look for:
+              - SQL injection vulnerabilities
+              - Cross-site scripting (XSS) risks
+              - Authentication and authorization flaws
+              - Input validation issues
+              - Cryptographic problems
+              - Information disclosure risks
+              
+              Code:
+              $(cat "$file")" > "copilot-analysis/security/security-scan-$filename.md"
+            fi
+          done
+          
+          echo "🔒 Security analysis completed"
+    
+    # Test Generation
+    - task: Bash@3
+      displayName: '🧪 Copilot Test Generation'
+      condition: eq('${{ parameters.enableTestGeneration }}', 'true')
+      inputs:
+        targetType: 'inline'
+        script: |
+          echo "🧪 Starting Test Generation for: $(DetectedTech)"
+          
+          mkdir -p copilot-analysis/tests
+          
+          # Find source files (exclude existing test files)
+          SOURCE_FILES=$(find ${{ parameters.sourceCodePath }} -name "*.js" -o -name "*.py" -o -name "*.java" -o -name "*.cs" | grep -v -i test | grep -v -i spec | head -8)
+          
+          for file in $SOURCE_FILES; do
+            if [[ -f "$file" && -s "$file" ]]; then
+              filename=$(basename "$file")
+              echo "🧪 Generating tests for: $filename"
+              
+              # Technology-specific test generation
+              case "$(DetectedTech)" in
+                *"Node.js"*)
+                  gh copilot suggest "Generate comprehensive Jest unit tests for this JavaScript/TypeScript code:
+                  - Include edge cases and error scenarios
+                  - Test all public methods and functions
+                  - Mock external dependencies
+                  - Include async/await testing where applicable
+                  - Add setup and teardown if needed
+                  
+                  Code to test:
+                  $(cat "$file")" > "copilot-analysis/tests/jest-tests-$filename.js"
+                  ;;
+                *"Python"*)
+                  gh copilot suggest "Generate comprehensive pytest unit tests for this Python code:
+                  - Include edge cases and error handling
+                  - Test all functions and classes
+                  - Mock external dependencies with pytest fixtures
+                  - Include parametrized tests where appropriate
+                  - Add async tests if needed
+                  
+                  Code to test:
+                  $(cat "$file")" > "copilot-analysis/tests/pytest-tests-$filename.py"
+                  ;;
+                *"Java"*)
+                  gh copilot suggest "Generate comprehensive JUnit 5 tests for this Java code:
+                  - Include edge cases and exception testing
+                  - Test all public methods
+                  - Use Mockito for mocking dependencies
+                  - Include parameterized tests
+                  - Add integration test suggestions
+                  
+                  Code to test:
+                  $(cat "$file")" > "copilot-analysis/tests/junit-tests-$filename.java"
+                  ;;
+                *)
+                  gh copilot suggest "Generate comprehensive unit tests for this code:
+                  $(cat "$file")" > "copilot-analysis/tests/general-tests-$filename.txt"
+                  ;;
+              esac
+              
+              echo "✅ Tests generated for: $filename"
+            fi
+          done
+          
+          # Generate test strategy
+          gh copilot suggest "Create a comprehensive testing strategy for this $(DetectedTech) project:
+          - Unit testing approach and framework recommendations
+          - Integration testing strategy  
+          - End-to-end testing suggestions
+          - Test data management
+          - CI/CD testing pipeline recommendations
+          - Code coverage goals and metrics" > "copilot-analysis/tests/testing-strategy.md"
+          
+          echo "🧪 Test generation completed"
+    
+    # Documentation Generation
+    - task: Bash@3
+      displayName: '📚 Copilot Documentation Generation'
+      condition: eq('${{ parameters.enableDocumentationGen }}', 'true')
+      inputs:
+        targetType: 'inline'
+        script: |
+          echo "📚 Starting Documentation Generation for: $(DetectedTech)"
+          
+          mkdir -p copilot-analysis/documentation
+          
+          # README improvement
+          if [[ -f "README.md" ]]; then
+            echo "📖 Improving README.md"
+            gh copilot suggest "Improve and enhance this README.md for a $(DetectedTech) project:
+            - Add clear project description and purpose
+            - Improve installation and setup instructions
+            - Add usage examples and code samples
+            - Include contribution guidelines
+            - Add API documentation links
+            - Include troubleshooting section
+            - Add badges and project status
+            
+            Current README:
+            $(cat README.md)" > "copilot-analysis/documentation/improved-readme.md"
+          else
+            echo "📝 Creating new README.md"
+            gh copilot suggest "Create a comprehensive README.md for this $(DetectedTech) project based on the codebase structure:
+            $(find ${{ parameters.sourceCodePath }} -type f -name "*.js" -o -name "*.py" -o -name "*.java" -o -name "*.cs" | head -3 | xargs head -20)" > "copilot-analysis/documentation/new-readme.md"
+          fi
+          
+          # API Documentation
+          echo "📋 Generating API documentation"
+          gh copilot suggest "Generate comprehensive API documentation for this $(DetectedTech) project:
+          - Document all endpoints/functions
+          - Include request/response examples
+          - Add authentication requirements
+          - Include error handling documentation
+          - Add rate limiting information if applicable" > "copilot-analysis/documentation/api-documentation.md"
+          
+          # Code commenting suggestions
+          find ${{ parameters.sourceCodePath }} -name "*.js" -o -name "*.py" -o -name "*.java" -o -name "*.cs" | head -3 | while read file; do
+            if [[ -f "$file" ]]; then
+              filename=$(basename "$file")
+              gh copilot suggest "Suggest inline comments and documentation for this code to improve readability:
+              $(cat "$file")" > "copilot-analysis/documentation/comments-$filename.md"
+            fi
+          done
+          
+          echo "📚 Documentation generation completed"
+    
+    # Generate Summary Report
+    - task: PowerShell@2
+      displayName: '📊 Generate Copilot Analysis Summary'
+      inputs:
+        targetType: 'inline'
+        script: |
+          $summaryPath = "copilot-analysis/COPILOT-SUMMARY-REPORT.md"
+          
+          @"
+          # 🤖 GitHub Copilot Analysis Summary Report
+          
+          **Pipeline:** $(Build.DefinitionName)  
+          **Build:** $(Build.BuildNumber)  
+          **Date:** $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  
+          **Technology:** $(DetectedTech)
+          
+          ## 📋 Analysis Overview
+          
+          | Analysis Type | Status | Files Analyzed | Output Location |
+          |---------------|--------|----------------|-----------------|
+          | Code Review | ${{ parameters.enableCodeReview }} | $(if (Test-Path "copilot-analysis/code-review") { (Get-ChildItem "copilot-analysis/code-review" -Filter "*.md").Count } else { "0" }) | \`copilot-analysis/code-review/\` |
+          | Security Analysis | ${{ parameters.enableSecurityAnalysis }} | $(if (Test-Path "copilot-analysis/security") { (Get-ChildItem "copilot-analysis/security" -Filter "*.md").Count } else { "0" }) | \`copilot-analysis/security/\` |
+          | Test Generation | ${{ parameters.enableTestGeneration }} | $(if (Test-Path "copilot-analysis/tests") { (Get-ChildItem "copilot-analysis/tests").Count } else { "0" }) | \`copilot-analysis/tests/\` |
+          | Documentation | ${{ parameters.enableDocumentationGen }} | $(if (Test-Path "copilot-analysis/documentation") { (Get-ChildItem "copilot-analysis/documentation" -Filter "*.md").Count } else { "0" }) | \`copilot-analysis/documentation/\` |
+          
+          ## 🎯 Quick Actions
+          
+          1. **Review Code Analysis**: Check `code-review/` folder for detailed feedback
+          2. **Address Security Issues**: Review `security/` folder for vulnerabilities
+          3. **Implement Generated Tests**: Use tests from `tests/` folder
+          4. **Update Documentation**: Apply suggestions from `documentation/` folder
+          
+          ## 📈 Recommendations
+          
+          - Prioritize security findings marked as 🔴 Critical
+          - Implement generated unit tests to improve coverage
+          - Update README.md with generated improvements
+          - Schedule code review session for architectural suggestions
+          
+          ## 🔗 Artifact Downloads
+          
+          All analysis results are available in the pipeline artifacts:
+          - Download **copilot-analysis-$(Build.BuildNumber)** artifact
+          - Extract and review each analysis category
+          - Implement recommended improvements
+          
+          ---
+          *Generated by GitHub Copilot CLI - Organization-Wide Integration*
+          "@ | Out-File -FilePath $summaryPath -Encoding UTF8
+          
+          Write-Host "📊 Summary report generated: $summaryPath"
+          Get-Content $summaryPath | Write-Host
+    
+    # Publish all Copilot analysis results
+    - task: PublishBuildArtifacts@1
+      displayName: '📦 Publish Copilot Analysis Results'
+      inputs:
+        pathToPublish: 'copilot-analysis'
+        artifactName: 'copilot-analysis-$(Build.BuildNumber)'
+        publishLocation: 'Container'
+      condition: always()
+    
+    # Publish test results if available
+    - task: PublishTestResults@2
+      displayName: '🧪 Publish Generated Test Insights'
+      inputs:
+        testResultsFormat: 'JUnit'
+        testResultsFiles: 'copilot-analysis/tests/**/*.xml'
+        testRunTitle: 'Copilot Generated Test Analysis'
+      condition: and(always(), eq('${{ parameters.enableTestGeneration }}', 'true'))
+      continueOnError: true
