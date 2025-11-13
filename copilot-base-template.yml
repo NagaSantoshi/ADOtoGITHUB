@@ -19,6 +19,8 @@ parameters:
 
 steps:
 # Global Copilot CLI Setup - Used by ALL pipelines
+variables:
+  - group: github-copilot-org-config
 - task: Cache@2
   displayName: 'Cache GitHub CLI and Copilot Extension'
   inputs:
