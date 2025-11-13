@@ -1,0 +1,97 @@
+# Organization-Wide GitHub Copilot Base Template
+# This template provides the foundational Copilot CLI setup for ALL pipelines in the organization
+# File: templates/organization/copilot-base-template.yml
+
+parameters:
+- name: copilotFeatures
+  type: object
+  default:
+    commitMessages: true
+    codeReview: true
+    testGeneration: true
+    documentation: true
+- name: copilotConfig
+  type: object
+  default:
+    timeout: 300
+    retries: 3
+    logLevel: 'info'
+
+steps:
+# Global Copilot CLI Setup - Used by ALL pipelines
+- task: Cache@2
+  displayName: 'Cache GitHub CLI and Copilot Extension'
+  inputs:
+    key: 'github-cli-copilot | "$(Agent.OS)" | "v2.40.0"'
+    path: '$(Pipeline.Workspace)/.github-cli'
+    cacheHitVar: 'GH_CLI_CACHE_RESTORED'
+
+- task: Bash@3
+  displayName: 'Install GitHub CLI & Copilot (Organization Standard)'
+  condition: ne(variables['GH_CLI_CACHE_RESTORED'], 'true')
+  inputs:
+    targetType: 'inline'
+    script: |
+      #!/bin/bash
+      set -euo pipefail
+      
+      # Create cache directory
+      mkdir -p "$(Pipeline.Workspace)/.github-cli/bin"
+      
+      # Install GitHub CLI
+      if [[ "$AGENT_OS" == "Linux" ]]; then
+        curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | sudo dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | sudo tee /etc/apt/sources.list.d/github-cli.list > /dev/null
+        sudo apt update
+        sudo apt install gh -y
+      elif [[ "$AGENT_OS" == "Windows_NT" ]]; then
+        choco install gh -y
+      elif [[ "$AGENT_OS" == "Darwin" ]]; then
+        brew install gh
+      fi
+      
+      # Verify installation
+      gh --version
+      
+      # Install Copilot extension
+      gh extension install github/gh-copilot --force
+      
+      echo "GitHub CLI and Copilot extension installed successfully"
+
+- task: Bash@3
+  displayName: 'Configure GitHub Copilot Authentication'
+  inputs:
+    targetType: 'inline'
+    script: |
+      #!/bin/bash
+      set -euo pipefail
+      
+      # Authenticate with GitHub using organization token
+      echo "$(GITHUB_COPILOT_TOKEN)" | gh auth login --with-token
+      
+      # Verify Copilot access
+      gh copilot --version || {
+        echo "Copilot CLI not available. Please check your GitHub Copilot license."
+        exit 1
+      }
+      
+      echo "GitHub Copilot CLI configured successfully"
+  env:
+    GITHUB_COPILOT_TOKEN: $(GitHubCopilotToken)
+
+- task: PowerShell@2
+  displayName: 'Set Copilot Environment Variables'
+  inputs:
+    targetType: 'inline'
+    script: |
+      # Set environment variables for non-interactive mode
+      Write-Host "##vso[task.setvariable variable=GITHUB_COPILOT_DISABLE_INTERACTIVE]true"
+      Write-Host "##vso[task.setvariable variable=CI]true"
+      Write-Host "##vso[task.setvariable variable=TERM]dumb"
+      
+      # Set Copilot configuration
+      Write-Host "##vso[task.setvariable variable=COPILOT_TIMEOUT]${{ parameters.copilotConfig.timeout }}"
+      Write-Host "##vso[task.setvariable variable=COPILOT_RETRIES]${{ parameters.copilotConfig.retries }}"
+      Write-Host "##vso[task.setvariable variable=COPILOT_LOG_LEVEL]${{ parameters.copilotConfig.logLevel }}"
+      
+      Write-Host "Copilot environment variables configured"
