@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+pytest
+flake8
+black
+mypy
