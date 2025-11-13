@@ -16,11 +16,11 @@ parameters:
     timeout: 300
     retries: 3
     logLevel: 'info'
+variables:
+  - group: github-copilot-org-config
 
 steps:
 # Global Copilot CLI Setup - Used by ALL pipelines
-variables:
-  - group: github-copilot-org-config
 - task: Cache@2
   displayName: 'Cache GitHub CLI and Copilot Extension'
   inputs:
